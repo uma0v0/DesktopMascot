@@ -27,7 +27,7 @@ function loadSettings() {
 function movePersonas() {
   for (const [key, text] of Object.entries(S.persona || {})) {
     if (!text || !text.trim() || S.personaPick[key]) continue;
-    const same = S.presets.find((p) => p.text === text), p = same || { id: newId(), name: freeName(key === 'default' ? 'ふたば' : path.basename(key).replace(/\.(pmx|pmd)$/i, '')), text };
+    const same = S.presets.find((p) => p.text === text), p = same || { id: newId(), name: freeName(key === 'default' ? 'ふたば' : path.basename(key).replace(/\.(pmx|pmd|vrm)$/i, '')), text };
     if (!same) S.presets.push(p); S.personaPick[key] = p.id;
   }
   delete S.persona;
@@ -257,7 +257,7 @@ function finishSwap() {
   save(); reloadModel(); broadcast();
 }
 function setModel(f) {
-  if (f && !/\.(pmx|pmd)$/i.test(f)) { loadError = 'PMXまたはPMDファイルを選んでください（zipは先に展開してください）'; return broadcast(); }
+  if (f && !/\.(pmx|pmd|vrm)$/i.test(f)) { loadError = 'PMX、PMD、VRMのどれかのファイルを選んでください（zipは先に展開してください）'; return broadcast(); }
   changeAfterLeaving({ model: f || '' });
 }
 function setMotion(f) {
@@ -269,7 +269,7 @@ async function pick(kind) {
   const r = await dialog.showOpenDialog(settingsWin || undefined, {
     title: model ? 'モデルを選ぶ' : 'モーションを選ぶ', properties: ['openFile'],
     defaultPath: model ? (S.model || undefined) : (S.motion || undefined),
-    filters: [model ? { name: 'MMDモデル', extensions: ['pmx', 'pmd'] } : { name: 'MMDモーション', extensions: ['vmd'] }]
+    filters: [model ? { name: 'モデル（PMX・PMD・VRM）', extensions: ['pmx', 'pmd', 'vrm'] } : { name: 'MMDモーション', extensions: ['vmd'] }]
   });
   if (!r.canceled && r.filePaths[0]) (model ? setModel : setMotion)(r.filePaths[0]);
 }

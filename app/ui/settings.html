@@ -17,8 +17,8 @@ textarea:read-only,input:read-only{background:#efede8;color:var(--sub)}button:di
 </style></head><body>
 <p class="err" id="error" role="alert" hidden></p>
 <section><h2>モデル</h2><p class="file" id="modelName"></p>
-<div class="btns"><button id="pickModel">PMXを選ぶ…</button><button id="resetModel">仮キャラに戻す</button></div>
-<p class="note">この画面にPMXやVMDを落としても読み込めます。画像の入ったフォルダごと置いた状態で選んでください。</p><p class="note">大きさ、影、明るさ、モーション、姿勢、性格などは、モデルごとに自動で保存されます。</p><p class="note" id="missing" hidden></p></section>
+<div class="btns"><button id="pickModel">モデルを選ぶ…</button><button id="resetModel">仮キャラに戻す</button></div>
+<p class="note">PMX、PMD、VRMを読めます。この画面に落としても読み込めます。PMXは、画像の入ったフォルダごと置いた状態で選んでください。</p><p class="note">大きさ、影、明るさ、モーション、姿勢、性格などは、モデルごとに自動で保存されます。</p><p class="note" id="missing" hidden></p></section>
 <section><h2>モーション</h2><p class="file" id="motionName"></p><div class="btns"><button id="pickMotion">VMDを選ぶ…</button><button id="resetMotion">標準の待機に戻す</button></div></section>
 <section id="sec-ai"><h2>AIと話す</h2><p class="note" style="margin:0 0 10px">キャラをダブルクリックすると話しかけられます。話した内容と下の性格の文は、選んだサービスへ送られます。</p>
 <div class="row"><label for="aiProvider">サービス</label><select id="aiProvider"><option value="">使わない</option><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="ollama">Ollama（PC内・無料）</option><option value="custom">その他（OpenAI互換）</option></select></div>

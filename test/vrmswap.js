@@ -1,0 +1,13 @@
+// PMXとVRMの行き来、VMDとの組み合わせ、壊れたVRM、縁取りと揺れものの切り替え、つかんで動かす（VRM: MODELS に2つ、カンマ区切り）
+const fs = require('fs'), path = require('path'), { app, BrowserWindow, screen } = require('electron');
+module.exports = async ({ w, js, shot, wait }) => {
+  const ok = (n, v) => console.log(v ? 'OK  ' : 'NG  ', n), [a, b] = process.env.MODELS.split(','), J = async (x) => { try { return JSON.parse(await js(`JSON.stringify(${x})`)); } catch { return null; } };
+  const drop = (f) => js(`api.send('drop',${JSON.stringify(f)})`), up = (o) => js(`api.send('update',${JSON.stringify(o)})`), ready = async (vrm) => { for (let i = 0; i < 200; i++) { await wait(300); const s = await J('({v:!!__debug.avatar,m:__debug.mode})'); if (s && s.v === vrm && s.m !== 'enter' && s.m !== 'leave') return true; } return false; };
+  const set = () => JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')), win2 = () => BrowserWindow.getAllWindows().find((x) => x !== w);
+  await wait(3000); await drop(a); ok('PMXからVRMへ', await ready(true)); await wait(1500); await drop(b); await wait(4000); ok('VRMから別のVRMへ', await ready(true)); await wait(1000);
+  await up({ outline: false }); await wait(400); ok('縁取りを消せる', await J('__debug.mesh.material.filter(m=>m.isOutline).every(m=>!m.visible)')); await up({ outline: true }); await up({ physics: false }); await wait(800); ok('揺れものを止めても動く', (await J('__debug.st.t')) > 0); await up({ physics: true });
+  let c = { x: 5, y: 5 }; screen.getCursorScreenPoint = () => ({ ...c }); const p = await J('({...__debug.anchor,cur:__debug.cur})'), P = (t) => { const r = w.getBounds(); w.webContents.sendInputEvent({ type: t, x: Math.round(c.x - r.x), y: Math.round(c.y - r.y), button: 'left', clickCount: 1 }); };
+  c = { x: Math.round(p.x), y: Math.round(p.y - p.cur * 0.6) }; await wait(2000); ok('カーソルが乗ったと分かる', await js('__debug.hit')); P('mouseDown'); await wait(100); for (let i = 0; i < 14; i++) { c = { x: c.x - 14, y: c.y - 4 }; P('mouseMove'); await wait(70); } P('mouseUp'); await wait(600); ok('つかんで動かせる', (await J('__debug.anchor')).x < p.x - 100);
+  const vmd = path.join(app.getPath('userData'), 'x.vmd'); fs.writeFileSync(vmd, 'x'); await drop(vmd); await wait(6000); await ready(true); await wait(1500); const s = win2(); ok('VMDは使えないと知らせ、VRMは残る', !!s && (await s.webContents.executeJavaScript('document.body.innerText')).includes('PMX専用') && set().model === b && !set().motion);
+  const bad = path.join(app.getPath('userData'), 'bad.vrm'); fs.writeFileSync(bad, 'x'); await drop(bad); ok('壊れたVRMは仮キャラに戻る', await ready(false)); await wait(1500); ok('理由を知らせる', (await win2().webContents.executeJavaScript('document.body.innerText')).includes('VRMファイルではないか、壊れています')); await wait(500); await shot('vrmset', win2());
+};

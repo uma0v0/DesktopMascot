@@ -6,6 +6,7 @@ import { CCDIKSolver } from 'three/examples/jsm/animation/CCDIKSolver.js';
 import { OutlineEffect } from 'three/examples/jsm/effects/OutlineEffect.js';
 
 import { createTalk } from './talk.js';
+import { loadVRM } from './vrm.js';
 
 const api = window.api, canvas = document.getElementById('c');
 let S, paused = false;
@@ -33,8 +34,11 @@ ledge.renderOrder = -2; ledge.visible = false; ledge.material.userData.outlinePa
 const hairClip = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6);
 // 寝そべっているときだけ、体の軸より手前にある髪は縁の前へ垂らす。服は縁より下を描かない
 const hairFront = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1e6), clothClip = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6);
+// スカートの中に着ている物。座っている間、縁より下で、ももの付け根に近い所は縁に隠れたことにする
+const innerClip = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6), innerFront = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1e6);
 scene.add(ambient, key, sun, sun.target, floor, ledge);
 
+let avatar = null; // VRMのときだけ入る
 let mesh, H = 20, bones = {}, rest, saved, ik, grant, physics, mixer, clipMorphs = new Set();
 // 画面上の配置。anchorは足元の中央（画面全体の座標）、curは表示中の身長
 let viewW = 1, viewH = 1, cur = 0, backed = 0, backedAt = 0, footPx = 0, seatPx = 0, seatY = 0, seatBase = 0, anchor = { x: 0, y: 0 }, area;
@@ -67,7 +71,9 @@ const T = (k) => S.tune?.[k] || 0;
 let floorOpacity = 0, mode = 'stand';
 function applyState() {
   const onFloor = S.shadow === 'both' || S.shadow === 'floor', onBack = S.shadow === 'both' || S.shadow === 'back' || (S.shadow === 'floor' && mode === 'sit');
-  ambient.intensity = 3 * S.brightness; key.intensity = 3 * S.brightness;
+  // VRMの材質は、光の足し方がMMDと違う
+  ambient.intensity = (avatar ? 0.9 : 3) * S.brightness; key.intensity = (avatar ? 2.5 : 3) * S.brightness;
+  if (avatar) for (const m of mesh.material) if (m.isOutline) m.visible = S.outline;
   const a = THREE.MathUtils.degToRad(S.shadowAngle); // 影の伸びる向き（0=右、90=手前）
   floor.visible = onFloor; sun.castShadow = onFloor;
   floorOpacity = S.shadowOpacity * 0.85;
@@ -95,7 +101,9 @@ const NAMES = {
   m0: ['あ', 'あ１', 'あ1', 'a'], m1: ['い', 'i'], m2: ['う', 'u'], m3: ['え', 'え１', 'e'], m4: ['お', 'お１', 'o'], wow: ['びっくり', '驚き'], sad: ['困る', '悲しい'],
   head: ['頭', 'head'], neck: ['首', 'neck'], eyes: ['両目', 'eyes']
 };
-const pickName = (kind, has) => { const m = S.mapping[kind]; if (m === '-') return null; if (m && has(m)) return m; return NAMES[kind].find(has) || null; };
+// VRMの表情。「うれしい」には口の形も含まれるので、口だけの笑みは使わない
+const VNAMES = { blink: ['blink'], smile: ['happy', 'relaxed'], mouth: [], m0: ['aa'], m1: ['ih'], m2: ['ou'], m3: ['ee'], m4: ['oh'], wow: ['surprised'], sad: ['sad'] };
+const pickName = (kind, has) => { const m = S.mapping[kind]; if (m === '-') return null; if (m && has(m)) return m; return ((avatar && VNAMES[kind]) || NAMES[kind]).find(has) || null; };
 let used = {};
 const legFit = {};
 
@@ -117,6 +125,10 @@ const store = (st) => mesh.skeleton.bones.forEach((b, i) => { st[i].p.copy(b.pos
 
 // 頂点の過半数が頭とその先の骨に付いている材質を、髪とみなす
 function markHair() {
+  if (avatar) {
+    for (const o of avatar.meshes) for (const m of [o.material].flat()) { m.clipping = true; if (o.userData.hair) { m.clippingPlanes = [hairClip, hairFront]; m.clipIntersection = true; } else if (avatar.drape && o.userData.inner) { m.clippingPlanes = [innerClip, innerFront]; m.clipIntersection = true; } else m.clippingPlanes = [clothClip]; }
+    return;
+  }
   const list = mesh.skeleton.bones, onHead = list.map((b) => { for (let p = b; p && p.isBone; p = p.parent) if (p.name === (S.mapping.head || '頭') || p.name === '頭') return true; return false; });
   const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, mats = [mesh.material].flat();
   for (const { start, count, materialIndex } of g.groups) {
@@ -130,15 +142,19 @@ function markHair() {
 function placeLedge() {
   const w = mode === 'sit' ? Math.max(st.sit, st.lie) : 0, lie = mode === 'sit' && st.lie > 0.3;
   ledge.visible = w > 0.6 && !lie;
-  hairClip.constant = clothClip.constant = 1e6; hairFront.constant = -1e6;
+  hairClip.constant = clothClip.constant = innerClip.constant = 1e6; hairFront.constant = innerFront.constant = -1e6;
   if (w < 0.05) return;
   // 画面上の縁の線に合わせる。座りきるまでは下から線まで上げていく
   const c = camera.position, z = H * 0.035, line = (plane, y) => { plane.normal.set(0, c.z, -(c.y - y)).normalize(); plane.constant = -plane.normal.y * y; };
   line(hairClip, seatY - (1 - w) * H * 1.2);
   if (lie) {
-    line(clothClip, seatY);
+    line(clothClip, seatY); line(innerClip, seatY);
     const yaw = LIE.yaw + T('lieYaw') * 0.6; // 体の軸を含む縦の面。手前側が正
     hairFront.normal.set(-st.lieSide * Math.cos(yaw), 0, Math.sin(yaw)); hairFront.constant = -hairFront.normal.dot(vT.copy(pelvis).applyMatrix4(mesh.matrixWorld)) - H * 0.02;
+  }
+  if (!lie && avatar?.drape && st.sit > 0.6 && bones.legs.length > 1) {
+    const [a, b] = bones.legs; line(innerClip, seatY); a.thigh.getWorldPosition(vS).add(b.thigh.getWorldPosition(vE)).multiplyScalar(0.5); a.knee.getWorldPosition(vD).add(b.knee.getWorldPosition(vE)).multiplyScalar(0.5);
+    vD.sub(vS).setY(0); const l = vD.length(); innerFront.normal.copy(vD.divideScalar(l || 1)); innerFront.constant = -innerFront.normal.dot(vS) - l * 0.72;
   }
   const top = seatY + (c.y - seatY) * z / c.z; ledge.scale.set(H * 6, H * 3, 1); ledge.position.set(0, top - H * 1.5, z);
 }
@@ -148,6 +164,7 @@ const restPos = new Map();
 let skirt = [];
 function measureBody() {
   for (const b of mesh.skeleton.bones) restPos.set(b, mesh.worldToLocal(b.getWorldPosition(new THREE.Vector3())));
+  if (avatar) { skirt = avatar.skirt; return; }
   const legs = new Set(bones.legs.flatMap((l) => [l.thigh, l.knee, l.foot])), moving = new Set((mesh.geometry.userData.MMD.rigidBodies || []).filter((x) => x.type !== 0).map((x) => x.boneIndex));
   // 下半身から下がる、物理で動く骨のうち、足ではないもの＝スカートやすそ
   skirt = mesh.skeleton.bones.filter((b, i) => { if (!moving.has(i)) return false; for (let p = b.parent; p && p.isBone; p = p.parent) { if (legs.has(p)) return false; if (p === bones.lower) return true; } return false; });
@@ -158,7 +175,7 @@ async function prepare() {
   const rest = (ms) => new Promise((ok) => setTimeout(ok, ms)), limit = performance.now() + 30000; // 終わらない画像があっても30秒で先へ進む
   await rest(0); while (filesPending && performance.now() < limit) await rest(30);
   const done = new Set();
-  for (const m of [mesh.material].flat()) for (const k of ['map', 'matcap', 'gradientMap']) {
+  for (const m of [mesh.material].flat()) for (const k of avatar ? ['map', 'shadeMultiplyTexture', 'emissiveMap', 'normalMap', 'matcapTexture', 'rimMultiplyTexture'] : ['map', 'matcap', 'gradientMap']) {
     const t = m[k]; if (!t || done.has(t) || !t.image) continue; done.add(t);
     try { if (t.image.decode) await t.image.decode(); renderer.initTexture(t); } catch { /* 読めない画像は白のまま */ }
     if (done.size % 4 === 0) await rest(0);
@@ -169,9 +186,9 @@ async function prepare() {
 
 async function loadModel() {
   const url = 'mfile:' + S.modelFile.replace(/\\/g, '/');
-  mesh = await new Promise((ok, ng) => loader.load(url, ok, undefined, ng));
-  mesh.castShadow = true; mesh.frustumCulled = false;
-  for (const m of [mesh.material].flat()) {
+  if (/\.vrm$/i.test(S.modelFile)) { avatar = await loadVRM(url, manager); mesh = avatar.root; }
+  else { mesh = await new Promise((ok, ng) => loader.load(url, ok, undefined, ng)); mesh.castShadow = true; mesh.frustumCulled = false; }
+  if (!avatar) for (const m of [mesh.material].flat()) {
     // 透明ウィンドウでは不透明度の合成式を直さないと、半透明部分が白く光る
     m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
     // MMDと同じく、完全に透明な部分は描かない（奥の靴下や服に穴が開くのを防ぐ）。
@@ -183,12 +200,12 @@ async function loadModel() {
     if (peak > 0.95) { m.color.multiplyScalar(0.95 / peak); m.emissive.multiplyScalar(0.95 / peak); }
   }
   markHair();
-  mesh.geometry.computeBoundingBox();
-  const top = mesh.geometry.boundingBox.max.y;
+  if (!avatar) mesh.geometry.computeBoundingBox();
+  const top = avatar ? avatar.box.max.y : mesh.geometry.boundingBox.max.y;
   mesh.updateMatrixWorld(true);
   mapParts();
   const headY = bones.head ? bones.head.getWorldPosition(new THREE.Vector3()).y : 0;
-  H = Math.max(1, headY > 1 ? Math.min(top, headY * 2) : top);
+  H = avatar ? Math.max(0.1, Math.min(top, headY * 2)) : Math.max(1, headY > 1 ? Math.min(top, headY * 2) : top);
   scene.add(mesh);
   rest = capture(); saved = capture();
   measureBody(); measureChin();
@@ -201,9 +218,10 @@ async function loadModel() {
   // 腰かける高さ（ももの付け根の少し下）
   seatBase = bones.legs[0] ? Math.max(H * 0.1, bones.legs[0].thigh.getWorldPosition(new THREE.Vector3()).y - H * 0.045) : H * 0.42;
   fitSeat();
-  const MMD = mesh.geometry.userData.MMD;
-  ik = new CCDIKSolver(mesh, MMD.iks); grant = new MMDAnimationHelper().createGrantSolver(mesh);
-  if (S.motion) {
+  const MMD = avatar ? { rigidBodies: [] } : mesh.geometry.userData.MMD;
+  if (!avatar) { ik = new CCDIKSolver(mesh, MMD.iks); grant = new MMDAnimationHelper().createGrantSolver(mesh); }
+  if (S.motion && avatar) api.send('error', 'モーション（VMD）はPMX専用です。VRMでは標準の待機を使います');
+  else if (S.motion) {
     try {
       const clip = await new Promise((ok, ng) => loader.loadAnimation('mfile:' + S.motion.replace(/\\/g, '/'), mesh, ok, undefined, ng));
       if (!clip.tracks.length) throw new Error('このモデルに合う動きが入っていません');
@@ -272,7 +290,7 @@ function pose(dt) {
     poseArm('aR', bones.armR, bones.elbowR, Math.sign(bones.elbowR?.position.x) || -1, swing.armR.p, swing.foreR.p, 2.4);
     turn(bones.lower, 0, st.sit * sitTurn() * 0.5, 0); // 腰から下だけを横へ向ける
     turn(bones.upper, br * 0.012 + st.sit * 0.09, Math.sin(st.t * 0.37) * 0.03 + st.sit * 0.34, Math.sin(st.t * 0.53) * 0.018);
-    if (bones.center) { bones.center.position.y += (br - 1) * H * 0.0015 * (1 - free) - st.squash * H * 0.05; bones.center.position.x += Math.sin(st.t * 0.53) * H * 0.004 * (1 - free); }
+    if (bones.center) { bones.center.position.y += (avatar ? br * 0.0002 - 0.001 : (br - 1) * 0.0015) * H * (1 - free) - st.squash * H * 0.05; bones.center.position.x += Math.sin(st.t * 0.53) * H * 0.004 * (1 - free); }
     if (st.lie > 0.001) { // うつ伏せで上体を起こす
       turn(bones.upper, -st.lie * lieArch() * (bones.upper2 ? 1 : 1.7), 0, 0); turn(bones.upper2, -st.lie * lieArch() * 0.7, 0, 0);
     }
@@ -285,6 +303,7 @@ function pose(dt) {
     turn(bones.neck, st.pitch * 0.4 * k, st.yaw * 0.4 * k, 0); turn(bones.head, st.pitch * 0.6 * k, st.yaw * 0.6 * k, 0);
     for (const b of bones.eyes || []) turn(b, st.eyePitch, st.eyeYaw, 0);
   }
+  if (avatar) { const on = S.look && S.mapping.eyes !== '-' ? 1 : 0; avatar.setLook(on * st.eyeYaw / 0.16 * 45, on * st.eyePitch / 0.1 * 30); }
 }
 // ---- 手 ----
 const FINGERS = [['人指', 0.7], ['中指', 0.95], ['薬指', 1.1], ['小指', 1.25]], CURL = [0.24, 0.3, 0.2];
@@ -335,20 +354,20 @@ function reach(h, target, pole, fingers, palm, w) {
 const lapLift = [0, 0], LAP = { k: 0.62, gap: 0.018, slope: 0.08 };
 function handsOnLap(w) {
   if (w < 0.002 || bones.legs.length < 2) return;
-  const lapK = LAP.k + T('lapForward') * 0.35;
+  const lapK = LAP.k + (avatar ? 0.08 : 0) + T('lapForward') * 0.35; // VRMはゆったりした服が多いので、腕を体から離す
   const seg = bones.legs.map((l) => ({ side: l.side, a: local(l.thigh.getWorldPosition(new THREE.Vector3())), b: local(l.knee.getWorldPosition(new THREE.Vector3())) }));
   const at = (g, k) => g.a.clone().lerp(g.b, k);
   const cloth = skirt.map((b) => local(b.getWorldPosition(new THREE.Vector3())));
   hands.forEach((h, i) => {
     const g = seg.find((x) => x.side === h.side) || seg[i], along = g.b.clone().sub(g.a).normalize(), up = new THREE.Vector3(0, 1, 0).addScaledVector(along, -along.y).normalize();
-    const t = at(g, lapK).lerp(at(seg[0], lapK).add(at(seg[1], lapK)).multiplyScalar(0.5), 0.4 - T('lapSpread') * 0.6);
+    const t = at(g, lapK).lerp(at(seg[0], lapK).add(at(seg[1], lapK)).multiplyScalar(0.5), (avatar ? 0.12 : 0.4) - T('lapSpread') * 0.6);
     // 手の下にある布のうち、いちばん高い所より上に置く
     let high = 0;
     for (const c of cloth) { const d = c.clone().sub(t), y = d.dot(up); d.addScaledVector(up, -y); const ahead = d.dot(along); d.addScaledVector(along, -ahead); // 布の骨は裾の手前で終わるので、ひざ側の手は少し手前の布の高さも見る
       if (y > 0 && y < H * 0.17 && d.length() < H * 0.06 && ahead < H * 0.06 && ahead > -H * 0.13) high = Math.max(high, y - Math.max(0, -ahead) * LAP.slope); }
     lapLift[i] = damp(lapLift[i], Math.max(H * 0.036, high + H * LAP.gap) + T('lapHeight') * H * 0.06 + (h.side > 0 ? H * 0.018 : 0), 6, frameDt);
     t.addScaledVector(up, lapLift[i] + Math.sin(st.t * 1.4) * H * 0.001).addScaledVector(along, -H * 0.02);
-    vK.set(h.side * 0.75, -0.45, -0.55).applyQuaternion(q2.setFromEuler(e2.set(0, sitTurn() * 0.5, 0))); // ひじは外側・下・少し後ろへ逃がす
+    vK.set(h.side * (avatar ? 1 : 0.75), avatar ? -0.25 : -0.45, avatar ? 0.12 : -0.55).applyQuaternion(q2.setFromEuler(e2.set(0, sitTurn() * 0.5, 0))); // ひじは外側・下・少し後ろへ逃がす
     reach(h, t, vK, along.clone().multiplyScalar(0.8).add(new THREE.Vector3(-h.side * 0.5, -0.05, 0)).normalize(), up.clone().negate(), w);
   });
 }
@@ -381,7 +400,9 @@ const LIE = { yaw: 0.88, arch: 0.23, face: 0.1, up: 0.048, handDown: 0.042, hand
 const chinAt = new THREE.Vector3(), qH = new THREE.Quaternion(), qLie = new THREE.Quaternion(), pelvis = new THREE.Vector3();
 function measureChin() { // 頭に付いた頂点のうち、顔の中央でいちばん低く前にある点をあごとみなす
   chinAt.set(0, H * 0.035, H * 0.05); if (!bones.head) return;
-  const g = mesh.geometry, P = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, id = mesh.skeleton.bones.indexOf(bones.head), o = restPos.get(bones.head); let best = Infinity;
+  let best = Infinity;
+  if (avatar) { for (const p of avatar.headDots) { if (Math.abs(p.x) > H * 0.012 || p.z < H * 0.018 || p.z > H * 0.09 || p.y < -H * 0.02) continue; const score = p.y - p.z * 0.5; if (score < best) { best = score; chinAt.set(0, p.y, p.z); } } return; }
+  const g = mesh.geometry, P = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, id = mesh.skeleton.bones.indexOf(bones.head), o = restPos.get(bones.head);
   for (let i = 0; i < P.count; i++) {
     if (si.getX(i) !== id || sw.getX(i) < 0.9) continue;
     const x = P.getX(i) - o.x, y = P.getY(i) - o.y, z = P.getZ(i) - o.z; if (Math.abs(x) > H * 0.012 || z < H * 0.018 || z > H * 0.09 || y < -H * 0.02) continue;
@@ -422,6 +443,21 @@ function setLeg(b, w, x, y = 0, z = 0, roll = 0) {
   qb.copy(rest[mesh.skeleton.bones.indexOf(b)].q).multiply(q.setFromEuler(e.set(x, y, z, 'YXZ')));
   if (roll) qb.multiply(q2.setFromEuler(e2.set(0, roll, 0)));
   b.quaternion.slerp(qb, w);
+}
+// VRMには接地用のIKがないので、立っている間は足首が元の場所から動かないように、ももとひざの向きを求める
+function plantFeet() {
+  if (st.air + st.sit + st.lie > 0.999) return;
+  mesh.getWorldQuaternion(qM);
+  for (const l of bones.legs) {
+    if (!l.foot) continue;
+    const r0 = restPos.get(l.thigh), r1 = restPos.get(l.knee), r2 = restPos.get(l.foot), a = r0.distanceTo(r1), b = r1.distanceTo(r2);
+    local(l.thigh.getWorldPosition(vS)); vD.copy(r2).sub(vS); const len = clamp(vD.length(), Math.abs(a - b) + 1e-4, (a + b) * 0.9999); vD.normalize();
+    vP.set(0, 0, 1).addScaledVector(vD, -vD.z).normalize();
+    const along = (a * a - b * b + len * len) / (2 * len); vE.copy(vS).addScaledVector(vD, along).addScaledVector(vP, Math.sqrt(Math.max(0, a * a - along * along)));
+    qW.setFromUnitVectors(vU.copy(r1).sub(r0).normalize(), vF.copy(vE).sub(vS).normalize()); setWorld(l.thigh, 1);
+    qW.setFromUnitVectors(vU.copy(r2).sub(r1).normalize(), vF.copy(vS).addScaledVector(vD, len).sub(vE).normalize()); setWorld(l.knee, 1);
+    qW.identity(); setWorld(l.foot, 1);
+  }
 }
 function poseLegs() {
   const w = clamp(st.air + st.sit + st.lie, 0, 1), sum = Math.max(st.air + st.sit + st.lie, 1e-4);
@@ -602,14 +638,16 @@ function step(dt, now) {
   floor.material.opacity = floorOpacity * Math.max(0, 1 - (st.air + st.sit + st.peek + st.lie) * 1.5);
   if (st.lie > 0.001) lieBody(st.lie);
   mesh.updateMatrixWorld(true);
-  ik.update(); poseLegs(); placeHands(); grant.update();
+  if (avatar) plantFeet(); else ik.update();
+  poseLegs(); placeHands(); grant?.update();
   if (physics && S.physics) { mesh.updateMatrixWorld(true); ghostArms(); physics.update(Math.min(dt, 0.09)); }
   placeLedge();
   if (mesh.morphTargetInfluences) {
-    setMorph(used.blink, st.blink * (1 - st.smile)); setMorph(used.smile, st.smile); setMorph(used.mouth, st.smile * (talk.talking ? 0.3 : 1));
+    setMorph(used.blink, st.blink * (1 - st.smile)); setMorph(used.smile, st.smile * (avatar && talk.talking ? 0.4 : 1)); setMorph(used.mouth, st.smile * (talk.talking ? 0.3 : 1));
     for (let i = 0; i < 5; i++) { st.lips[i] = damp(st.lips[i], talk.mouth === i ? 0.75 : 0, 22, dt); setMorph(used['m' + i], st.lips[i]); }
     st.wow = damp(st.wow, talk.mood === '驚' ? 0.8 : 0, 8, dt); st.sad = damp(st.sad, talk.mood === '悲' ? 0.8 : 0, 8, dt); setMorph(used.wow, st.wow); setMorph(used.sad, st.sad);
   }
+  if (avatar) avatar.apply(dt, S.physics, st.sit);
   if (bones.head) {
     bones.head.getWorldPosition(v); v.y += H * 0.05; v.project(camera);
     headPx = { x: (v.x + 1) / 2 * viewW, y: (1 - v.y) / 2 * viewH, r: cur * 0.14 };
@@ -700,7 +738,7 @@ canvas.addEventListener('webglcontextrestored', () => { clearTimeout(lostT); api
 api.on('state', (n) => { S = n; if (mesh) { if (!sizeTimer) target = S.size; fitSeat(); layout(performance.now()); mapParts(); mesh.morphTargetInfluences?.fill(0); applyState(); } });
 
 // ---- メインループ ----
-const draw = () => (S.outline ? outline.render(scene, camera) : renderer.render(scene, camera));
+const draw = () => (S.outline && !avatar ? /* VRMの縁取りはモデル自身が持っている */ outline.render(scene, camera) : renderer.render(scene, camera));
 let last = 0, beat = 0;
 function loop(now) {
   requestAnimationFrame(loop);
@@ -714,11 +752,11 @@ function loop(now) {
 const ammoReady = window.Ammo().then((lib) => { window.Ammo = lib; });
 (async () => {
   S = await api.get();
-  try { await loadModel(); } catch (err) { console.error(err); api.send('error', 'モデルを読み込めませんでした: ' + (/Unknown model|magic/.test(err?.message || err) ? 'PMX/PMDファイルではないか、壊れています' : err?.message || err)); return; }
+  try { await loadModel(); } catch (err) { console.error(err?.stack || err); api.send('error', 'モデルを読み込めませんでした: ' + (/\.vrm$/i.test(S.modelFile) ? 'VRMファイルではないか、壊れています' : /Unknown model|magic/.test(err?.message || err) ? 'PMX/PMDファイルではないか、壊れています' : err?.message || err)); return; }
   window.__debug = {
     // テスト用：持ったまま動かした状態を、実時間を待たずに計算する
     drive(path, n, dt, each) { const save = { dragging, grab, cursor }; dragging = true; grab = { x: 0, y: 0 }; for (let i = 0; i < n; i++) { cursor = path(i * dt); step(dt, i * dt * 1000); each(i); } ({ dragging, grab, cursor } = save); },
-    st, mesh, get headPx() { return headPx; }, get hit() { return hit; }, get used() { return used; }, bones, physics, renderer, swing, joints, get anchor() { return anchor; }, get mode() { return mode; }, hands, bones2: bones, get cur() { return cur; }, camera, outline, scene, skirt, lapLift, LAP, GRIP, LIE, chinAt, H,
+    st, mesh, avatar, get headPx() { return headPx; }, get hit() { return hit; }, get used() { return used; }, bones, physics, renderer, swing, joints, get anchor() { return anchor; }, get mode() { return mode; }, hands, bones2: bones, get cur() { return cur; }, camera, outline, scene, skirt, lapLift, LAP, GRIP, LIE, chinAt, H,
     // テスト用：座る場所を与え、描画を止めたまま時間を進める
     sitOn(s) { seat = s; seatRel = anchor.x - s.x; slide = null; setMode('sit'); st.idle = 1e4; }, isLying: () => isLying(), talk, setPreview, get preview() { return preview; }, get seatPxNow() { return seatPx; }, play(n, dt) { for (let i = 0; i < n; i++) step(dt, st.t * 1000); }, drawNow: () => draw(), set cursor(c) { cursor = c; }, get arms() { return [armBodies?.length, armsGhost]; }, get box() { return { ...box, viewW, viewH, footPx, seatPx }; } };
   enter(); place(); clipBelow();
