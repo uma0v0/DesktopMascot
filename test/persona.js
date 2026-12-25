@@ -1,0 +1,16 @@
+// 性格のプリセット：移行、作成、編集、モデルごとの選択、削除
+const { BrowserWindow, app } = require('electron'), fs = require('fs'), path = require('path');
+module.exports = async ({ w, js, shot, wait }) => {
+  const ok = (n, v) => console.log(v ? 'OK  ' : 'NG  ', n), dir = path.join(process.env.OUT, 'ps'); fs.rmSync(dir, { recursive: true, force: true }); fs.cpSync(path.join(__dirname, '../app/models/default'), dir, { recursive: true }); const A = path.join(dir, 'default.pmx');
+  await js("api.send('update',{ai:{provider:'ollama',model:''}});api.send('ask')"); await wait(4000); const s = BrowserWindow.getAllWindows().find((x) => x !== w), sj = (x) => s.webContents.executeJavaScript(x); s.setSize(480, 900);
+  const get = () => sj('api.get()'), cur = async () => { const g = await get(); return g.personas.find((p) => p.id === g.personaId); }, click = async (id) => { await sj(`document.getElementById('${id}').click();0`); await wait(500); }, type = (id, v) => sj(`(()=>{const x=document.getElementById('${id}');x.value=${JSON.stringify(v)};x.dispatchEvent(new Event('input'))})();0`), pick = async (id) => { await sj(`(()=>{const x=document.getElementById('personaPick');x.value='${id}';x.dispatchEvent(new Event('change'))})();0`); await wait(500); };
+  const go = async (f) => { await js(f ? `api.send('drop',${JSON.stringify(f)})` : "api.send('reset','model')"); await wait(1500); for (let i = 0; i < 200; i++) { const g = await js('api.get()').catch(() => null), m = await js('window.__debug&&__debug.mode').catch(() => 0); if (g && g.model === (f || '') && m === 'stand') break; await wait(200); } await wait(800); };
+  let p = await cur(); ok('前の版の性格が移る', p.text === '古い性格の文' && !p.fixed && p.name === 'ふたば'); const old = p.id;
+  await click('personaNew'); await type('personaName', 'ねこ'); await type('persona', 'にゃーと話す'); await wait(900); p = await cur(); const cat = p.id; ok('作って書ける', p.name === 'ねこ' && p.text === 'にゃーと話す');
+  await sj("document.getElementById('persona').closest('section').querySelector('h3').scrollIntoView();0"); await wait(300); await shot('persona_ui', s);
+  await type('persona', '書きかけ'); await pick('cool'); let g = await get(); ok('書きかけで切り替えても混ざらない', g.personaId === 'cool' && g.personas.find((x) => x.id === cat).text === '書きかけ' && g.personas.find((x) => x.id === 'cool').text.includes('落ち着いた')); ok('最初からある性格は守られる', await sj("document.getElementById('persona').readOnly&&document.getElementById('personaDelete').disabled"));
+  await go(A); ok('別のモデルは標準から', (await cur()).id === 'std'); await pick(cat); await go(''); ok('モデルごとに選択が残る', (await cur()).id === 'cool'); await pick(cat); ok('共有中と分かる', /2個のモデル/.test(await sj("document.getElementById('personaNote').textContent")));
+  await click('personaCopy'); p = await cur(); ok('複製', p.name === 'ねこのコピー' && p.text === '書きかけ'); await pick(cat);
+  await click('personaDelete'); ok('1回では消えない', (await cur()).id === cat); await click('personaDelete'); ok('2回で消えて標準に戻る', (await cur()).id === 'std'); await go(A); ok('使っていた別のモデルも標準に戻る', (await cur()).id === 'std');
+  await wait(600); const f = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'))); ok('保存される', !f.persona && f.presets.length === 2 && f.presets.some((x) => x.id === old)); ok('キャラの画面へは渡さない', !JSON.stringify(await js('api.get()')).includes('古い性格'));
+};

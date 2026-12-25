@@ -1,0 +1,70 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>デスクトップマスコットの設定</title>
+<style>
+:root{--ink:#2f2a2b;--sub:#716a69;--line:#dcd8d1;--bg:#f6f5f2;--acc:#2f7078}
+*{box-sizing:border-box}body{margin:0;padding:20px 24px 32px;background:var(--bg);color:var(--ink);font:14px/1.6 "Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif}
+section{padding:16px 0;border-bottom:1px solid var(--line)}section:first-of-type{padding-top:0}section:last-of-type{border:0}
+h2{font-size:15px;margin:0 0 10px}.row{display:grid;grid-template-columns:132px 1fr 48px;gap:12px;align-items:center;min-height:34px}
+.row output{text-align:right;color:var(--sub);font-variant-numeric:tabular-nums}.file{overflow-wrap:anywhere;margin:0 0 8px}
+input[type=range]{width:100%;accent-color:var(--acc)}select{grid-column:2/4;width:100%}button,select{font:inherit;color:inherit;background:#fff;border:1px solid #bdb7ae;border-radius:6px;padding:5px 12px}
+button:hover{background:#eceae4}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}.check{display:flex;gap:10px;align-items:center;min-height:32px}.check input{width:16px;height:16px;accent-color:var(--acc)}
+.note{color:var(--sub);margin:8px 0 0;font-size:13px}.err{background:#fbe6e1;border:1px solid #dfa195;border-radius:6px;padding:8px 12px;margin:0 0 14px;overflow-wrap:anywhere}[hidden]{display:none!important}
+.btns{display:flex;gap:8px;flex-wrap:wrap}body.over{outline:3px solid var(--acc);outline-offset:-3px}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.tabs button{padding:6px 4px}.tabs button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}#tunes{margin-top:10px}
+.wide{grid-column:2/4;min-width:0}.key{display:flex;gap:8px}.key>:first-child{flex:1;min-width:0;width:auto}.key button{white-space:nowrap}h3{font-size:14px;margin:14px 0 6px}input[type=text],input[type=url],input[type=password],textarea{font:inherit;color:inherit;background:#fff;border:1px solid #bdb7ae;border-radius:6px;padding:5px 10px;width:100%}textarea{resize:vertical;display:block}.bad{color:#8c2f1f}
+textarea:read-only,input:read-only{background:#efede8;color:var(--sub)}button:disabled{opacity:.45}
+</style></head><body>
+<p class="err" id="error" role="alert" hidden></p>
+<section><h2>モデル</h2><p class="file" id="modelName"></p>
+<div class="btns"><button id="pickModel">PMXを選ぶ…</button><button id="resetModel">仮キャラに戻す</button></div>
+<p class="note">この画面にPMXやVMDを落としても読み込めます。画像の入ったフォルダごと置いた状態で選んでください。</p><p class="note">大きさ、影、明るさ、モーション、姿勢、性格などは、モデルごとに自動で保存されます。</p><p class="note" id="missing" hidden></p></section>
+<section><h2>モーション</h2><p class="file" id="motionName"></p><div class="btns"><button id="pickMotion">VMDを選ぶ…</button><button id="resetMotion">標準の待機に戻す</button></div></section>
+<section id="sec-ai"><h2>AIと話す</h2><p class="note" style="margin:0 0 10px">キャラをダブルクリックすると話しかけられます。話した内容と下の性格の文は、選んだサービスへ送られます。</p>
+<div class="row"><label for="aiProvider">サービス</label><select id="aiProvider"><option value="">使わない</option><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="ollama">Ollama（PC内・無料）</option><option value="custom">その他（OpenAI互換）</option></select></div>
+<div id="aiBox" hidden>
+<div class="row" id="aiUrlRow"><label for="aiUrl">接続先</label><input type="url" id="aiUrl" class="wide" spellcheck="false"></div>
+<div class="row" id="aiKeyRow"><label for="aiKey">APIキー</label><span class="wide key"><input type="password" id="aiKey" autocomplete="off" spellcheck="false"><button id="aiKeySave">保存</button></span></div>
+<div class="row"><label for="aiModel">モデル</label><span class="wide key"><select id="aiModel"></select><button id="aiLoad">一覧を取得</button></span></div>
+<p class="note" id="aiNote" role="status" hidden></p>
+<h3>性格と口調</h3>
+<div class="row"><label for="personaPick">このモデルの性格</label><select id="personaPick"></select></div>
+<div class="btns" style="margin:8px 0"><button id="personaNew">新しく作る</button><button id="personaCopy">複製</button><button id="personaDelete">削除</button></div>
+<div id="personaEdit"><div class="row"><label for="personaName">名前</label><input type="text" id="personaName" class="wide" maxlength="40"></div>
+<label for="persona" style="display:block;margin:8px 0 4px">内容</label><textarea id="persona" rows="6" maxlength="2000" placeholder="例：名前は〇〇。元気で少しいたずら好き。一人称は「わたし」、相手のことは「きみ」と呼ぶ。敬語は使わない。"></textarea></div>
+<p class="note" id="personaNote" role="status"></p>
+<label class="check"><input type="checkbox" id="aiAuto">ときどき自分から話しかける</label>
+<div class="row"><label for="aiEvery">話しかける間隔</label><select id="aiEvery"><option value="0.5">30秒</option><option value="1">1分</option><option value="2">2分</option><option value="3">3分</option><option value="5">5分</option><option value="10">10分</option><option value="15">15分</option><option value="30">30分</option><option value="60">1時間</option><option value="120">2時間</option><option value="240">4時間</option></select></div>
+<div class="row"><label for="aiSight">画面の話をする</label><select id="aiSight"><option value="off">しない</option><option value="title">アプリ名と題名だけ</option><option value="image">使っている窓の画像も見る</option></select></div>
+<div id="sightBox"><label class="check" id="sightOkRow"><input type="checkbox" id="sightOk"><span>画面の画像を、選んだ外部サービスへ送ることを許可する</span></label>
+<label for="aiAvoid" style="display:block;margin:6px 0 4px">見ないようにする言葉（題名かアプリ名に含まれるもの）</label><textarea id="aiAvoid" rows="3" maxlength="1000" spellcheck="false"></textarea>
+<p class="note" id="sightInfo"></p></div>
+<label class="check"><input type="checkbox" id="aiWeb">調べものをする（Wikipediaと天気予報）</label>
+<div id="webBox"><div class="row"><label for="aiPlace">天気を見る場所</label><input type="text" id="aiPlace" maxlength="30" placeholder="例：横浜市" autocomplete="off"></div>
+<p class="note">「〇〇を調べて」「明日の天気は？」のように話しかけたときだけ調べます。調べる言葉はWikipediaへ、地名は国土地理院へ、その座標はOpen-Meteoへ送ります。</p></div>
+<div class="btns" style="margin-top:8px"><button id="aiTry">試しに話す</button><button id="aiForget">会話を忘れる</button></div>
+<label class="check" style="margin-top:8px"><input type="checkbox" id="aiLog">会話ログを残す</label>
+<div class="btns"><button id="openLog">会話ログを見る</button><button id="openLogDir">保存フォルダ</button></div>
+<p class="note" id="logInfo"></p></div></section>
+<section><h2>影</h2>
+<div class="row"><label for="shadow">付け方</label><select id="shadow"><option value="both">足元と背後</option><option value="floor">足元だけ</option><option value="back">背後だけ</option><option value="none">なし</option></select></div>
+<div class="row"><label for="shadowOpacity">濃さ</label><input type="range" id="shadowOpacity" min="0" max="1" step="0.05"><output></output></div>
+<div class="row"><label for="shadowBlur">ぼかし</label><input type="range" id="shadowBlur" min="0" max="1" step="0.05"><output></output></div>
+<div class="row"><label for="shadowDistance">離れ具合</label><input type="range" id="shadowDistance" min="0" max="1" step="0.05"><output></output></div>
+<div class="row"><label for="shadowAngle">向き</label><input type="range" id="shadowAngle" min="0" max="360" step="5"><output></output></div></section>
+<section><h2>表示</h2>
+<div class="row"><label for="size">大きさ</label><input type="range" id="size" min="160" max="1400" step="10"><output></output></div>
+<div class="row"><label for="brightness">明るさ</label><input type="range" id="brightness" min="0.4" max="1.6" step="0.05"><output></output></div>
+<div class="row"><label for="fps">なめらかさ</label><select id="fps"><option value="15">15 FPS（軽い）</option><option value="30">30 FPS</option><option value="60">60 FPS（重い）</option></select></div>
+<label class="check"><input type="checkbox" id="outline">輪郭線を付ける</label><label class="check"><input type="checkbox" id="physics">髪や服を揺らす</label>
+<label class="check"><input type="checkbox" id="sit">ウィンドウの縁に座る</label><p class="note" id="sitError" hidden></p>
+<label class="check"><input type="checkbox" id="lie">座っているとき、しばらく触らないと寝そべる</label>
+<div class="row"><label for="lieAfter">寝そべるまで</label><input type="range" id="lieAfter" min="5" max="180" step="5"><output></output></div>
+<label class="check"><input type="checkbox" id="look">カーソルを目で追う</label><label class="check"><input type="checkbox" id="topmost">常に手前に表示</label><label class="check"><input type="checkbox" id="chime">1時間ごとに時報（吹き出し）</label>
+<label class="check"><input type="checkbox" id="autostart">Windowsの起動時に始める</label></section>
+<section><h2>姿勢の調整</h2><p class="note" style="margin:0 0 10px">今のモデルだけに保存されます。姿勢を選ぶと、キャラがその姿勢を取ります。中央が自動の値です。</p>
+<div class="tabs" id="poses" role="group" aria-label="調整する姿勢"></div><div id="tunes" hidden></div>
+<div class="btns" id="tuneBtns" hidden style="margin-top:10px"><button id="tuneDone">調整を終える</button><button id="tuneReset">この姿勢を自動に戻す</button></div></section>
+<section><h2>表情と骨の割り当て</h2><p class="note" style="margin:0 0 8px">まばたきや視線が動かないモデルのときだけ変えてください。</p><div id="map"></div></section>
+<p class="note" id="version" style="margin-top:16px;text-align:right"></p>
+<script src="settings.js"></script></body></html>

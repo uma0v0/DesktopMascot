@@ -1,0 +1,18 @@
+const S = require('../app/search'), ok = (n, v) => console.log(v ? 'OK  ' : 'NG  ', n);
+const P = (t) => { const p = S.plan(t); return p && (p.kind === 'wiki' ? 'W:' + p.q : `T:${p.place}:${p.days}`); };
+for (const [t, w] of [['初音ミクを調べて', 'W:初音ミク'], ['初音ミクについて調べて！', 'W:初音ミク'], ['ねえ、ESP32のことをネットで調べてくれる？', 'W:ESP32'], ['ネットで桜を詳しく調べて', 'W:桜'], ['天気の子を調べて', 'W:天気の子'], ['調べて：富士山', 'W:富士山'], ['これ調べて', 'W:'], ['おはよう。猫を調べてほしい', 'W:猫'], ['昨日ずっと調べてたんだ', null], ['調べている途中', null], ['検索できる？', null], ['こんにちは', null], ['おなかすいた', null],
+  ['今日の天気は？', 'T::0'], ['明日の天気は？', 'T::1'], ['天気教えて', 'T::0'], ['大阪の明日の天気は？', 'T:大阪:1'], ['明日の大阪の天気', 'T:大阪:1'], ['横浜の天気を調べて', 'T:横浜:0'], ['藤沢市の週末の天気', 'T:藤沢市:end'], ['明日は雨降る？', 'T::1'], ['今日傘いる？', 'T::0'], ['今週の天気', 'T::0,1,2,3,4,5,6'], ['あさって札幌の気温は', 'T:札幌:2'], ['今日はいい天気だね', null], ['出かけるけど天気は？', 'T::0'], ['外の天気どう？', 'T::0'], ['つくばの天気', 'T:つくば:0'], ['おはよう！今日の天気は？', 'T::0'], ['パリの天気', 'T:パリ:0'], ['大阪天気', 'T:大阪:0'], ['京都の天気', 'T:京都:0']]) { const g = P(t); ok(`${t} → ${g}`, g === w); }
+(async () => {
+  const day = ['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'], urls = []; let bad = false;
+  const f = async (u) => { urls.push(u); if (bad) throw new Error('x'); const q = decodeURIComponent(u.split('q=')[1] || ''), j = (b) => ({ ok: true, json: async () => b });
+    if (u.includes('gsi')) return j(q === '藤沢市' || q === '藤沢' ? [...(q === '藤沢' ? [{ geometry: { coordinates: [140, 40] }, properties: { title: '岩手県一関市藤沢町藤沢' } }] : [{ geometry: { coordinates: [139.49, 35.33] }, properties: { title: '神奈川県藤沢市' } }]), { geometry: { coordinates: [1, 1] }, properties: { title: '藤沢市民病院' } }] : q === '緑区' ? [{ geometry: { coordinates: [139.5, 35.5] }, properties: { title: '神奈川県横浜市緑区' } }] : []);
+    if (u.includes('open-meteo')) return j({ current: { temperature_2m: 8.4, weather_code: 1 }, daily: { time: day, weather_code: [1, 63, 3, 0, 0, 0, 0, 71], temperature_2m_max: [12.4, 9, 10, 11, 12, 13, 14, 15], temperature_2m_min: [3.6, 2, 1, 0, -1, -2, -3, -4], precipitation_probability_max: [10, 80, 30, 0, 0, 0, 0, null] } });
+    return j(u.includes(encodeURIComponent('無い')) ? { batchcomplete: '' } : { query: { pages: { 9: { index: 2, title: 'B', extract: 'び' }, 5: { index: 1, title: 'A', extract: 'え'.repeat(5000) }, 7: { index: 3, title: 'C', extract: '' } } } }); };
+  const go = (t, home = '') => S.lookup(f, S.plan(t), home);
+  ok('横浜は神奈川', (await S.locate(f, '横浜')).lat < 36 && !urls.length); ok('市が無くても市を探す', (await S.locate(f, '藤沢')).name === '神奈川県藤沢市'); ok('政令市の区', (await S.locate(f, '緑区')).name === '神奈川県横浜市緑区');
+  let r = await go('明日の大阪の天気'); ok('明日だけ ' + JSON.stringify(r.from), r.from === '大阪\n明日 雨 最高9℃ 最低2℃ 降水確率80%\n予報: Open-Meteo' && r.note.includes('明日は雨。寒い。傘を持って行くとよい。') && !/[0-9]℃|%/.test(r.note));
+  r = await go('週末の天気', '藤沢市'); ok('週末は土日 ' + JSON.stringify(r.from), /26日\(土\).*\n.*27日\(日\)/.test(r.from) && r.from.startsWith('神奈川県藤沢市')); r = await go('今日の天気', '東京'); ok('今の気温も', r.from.includes('今 8℃ 晴れ') && r.note.includes('少し寒い') && r.note.includes('傘はいらない'));
+  r = await go('今週の天気', '東京'); ok('一週間は短く ' + r.note.split('\n')[0], r.note.includes('土曜日はくもり') || r.note.includes('あさってはくもり'));
+  r = await go('今日の天気'); ok('場所が無ければ聞く', !!r.needPlace && !r.from); r = await go('ナイショの天気'); ok('知らない場所', r.note.includes('見つからなかった'));
+  r = await go('パリの天気', '東京'); ok('知らない場所で登録地の天気を返さない', !r.from && r.note.includes('パリ')); r = await go('猫を調べて'); ok('Wikipedia', r.from === 'Wikipedia「A」「B」より' && r.note.length < 1300); ok('見つからない', (await go('無いを調べて')).note.includes('見つからなかった')); bad = true; r = await go('猫を調べて'); ok('失敗を伝える', r.note.includes('失敗') && !r.from);
+})();

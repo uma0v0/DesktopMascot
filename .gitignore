@@ -1,0 +1,11 @@
+node_modules/
+release/
+# npm run build で作られるもの
+app/ui/mascot.bundle.js
+app/ui/ammo.wasm.js
+app/ui/ammo.wasm.wasm
+app/models/
+# 利用規約のある配布モデルを、誤って公開しないように
+*.pmx
+*.pmd
+*.vmd

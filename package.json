@@ -1,0 +1,22 @@
+{
+  "name": "desktop-mascot",
+  "productName": "DesktopMascot",
+  "version": "0.9.0",
+  "description": "PMXモデルをデスクトップに常駐させるアプリ",
+  "main": "app/main.js",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "start": "npm run build && electron .",
+    "package": "npm run build && electron-packager . DesktopMascot --platform=win32 --arch=x64 --out=release --overwrite --asar.unpack=\"**/*.node\" --prune=true --ignore=^/src --ignore=^/scripts --ignore=^/test --ignore=^/release --ignore=\"koffi/(src|vendor|doc)\" --ignore=\"koffi/build/koffi/(?!win32_x64)\""
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
+    "three": "0.170.0"
+  },
+  "dependencies": {
+    "koffi": "^2.16.4"
+  }
+}
