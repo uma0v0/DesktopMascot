@@ -15,6 +15,7 @@ $('shadow').onchange = (e) => api.send('update', { shadow: e.target.value });
 $('fps').onchange = (e) => api.send('update', { fps: +e.target.value });
 $('pickModel').onclick = () => api.send('pick', 'model'); $('pickMotion').onclick = () => api.send('pick', 'motion');
 $('resetModel').onclick = () => api.send('reset', 'model'); $('resetMotion').onclick = () => api.send('reset', 'motion');
+let danceOn = true; $('danceToggle').onclick = () => api.send('dance', danceOn ? 'stop' : 'play'); $('danceRewind').onclick = () => api.send('dance', 'rewind');
 // 姿勢の調整
 const poses = [
   ['stand', '立つ', [['armOpen', '腕の開き'], ['finger', '指の曲げ']]],
@@ -122,6 +123,7 @@ function show(s) {
   $('error').hidden = !s.error; $('error').textContent = s.error;
   $('modelName').textContent = s.loading ? '読み込み中…' : s.isDefault ? '仮キャラ「ふたば」' : s.modelName; $('resetModel').disabled = s.isDefault;
   $('motionName').textContent = s.motion ? s.motion.split(/[\\/]/).pop() : '標準の待機'; $('resetMotion').disabled = !s.motion;
+  danceOn = s.danceOn; $('danceBtns').hidden = !s.motion; $('danceToggle').textContent = danceOn ? '停止' : '再生'; $('danceToggle').disabled = $('danceRewind').disabled = !s.danceReady;
   $('sitError').hidden = !s.sitError; $('sitError').textContent = 'ウィンドウの位置を調べられないため、座れるのはタスクバーだけです: ' + s.sitError;
   $('missing').hidden = !s.missing.length; $('missing').textContent = '見つからない画像: ' + s.missing.join('、');
   $('version').textContent = 'デスクトップマスコット バージョン ' + s.version;

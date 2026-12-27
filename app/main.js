@@ -196,8 +196,10 @@ function reloadModel() { modelInfo = null; pendingMissing = new Set(); asking = 
 
 // ---- 設定の変更 ----
 function rendererState() { const { aiKeys, presets, personaPick, looks, ...open } = S; return { ...open, area, modelFile: modelPath(), mapping: S.mapping[mappingKey()] || {}, tune: S.tune[mappingKey()] || {} }; }
+let danceOn = true;
+function dance(c) { if (!modelInfo?.motion || !['play', 'stop', 'rewind'].includes(c)) return; if (c !== 'rewind') danceOn = c === 'play'; win.webContents.send('r:motion', c); broadcast(); }
 function uiState() {
-  return { ...rendererState(), modelName: modelInfo?.name || path.basename(modelPath()), isDefault: !S.model, loading: !modelInfo || !!swap, error: loadError, sitError: wins.error,
+  return { ...rendererState(), modelName: modelInfo?.name || path.basename(modelPath()), isDefault: !S.model, danceReady: !!modelInfo?.motion, danceOn, loading: !modelInfo || !!swap, error: loadError, sitError: wins.error,
     morphs: modelInfo?.morphs || [], bones: modelInfo?.bones || [], used: modelInfo?.used || {}, missing: [...(modelInfo?.missing || [])],
     autostart: app.getLoginItemSettings().openAtLogin, version: VERSION, aiLocal: ai.isLocal(aiConfig()), sightNote, logNote, hasKey: Object.fromEntries(Object.keys(ai.PROVIDERS).map((p) => [p, !!keyOf(p)])), personas: allPersonas().map((p) => ({ ...p, fixed: ai.PERSONAS.includes(p), users: Object.values(S.personaPick).filter((x) => x === p.id).length })), personaId: personaNow().id };
 }
@@ -405,7 +407,7 @@ function buildMenu() {
     { label: '話しかける…（ダブルクリック）', click: askUser },
     { type: 'separator' },
     { label: 'モデルを選ぶ…', click: () => pick('model') },
-    { label: 'モーション', submenu: [{ label: 'VMDを選ぶ…', click: () => pick('motion') }, { label: '標準の待機に戻す', enabled: !!S.motion, click: () => setMotion('') }] },
+    { label: 'モーション', submenu: [{ label: 'VMDを選ぶ…', click: () => pick('motion') }, { type: 'separator' }, { label: danceOn ? '停止' : '再生', enabled: !!modelInfo?.motion, click: () => dance(danceOn ? 'stop' : 'play') }, { label: '最初に戻す', enabled: !!modelInfo?.motion, click: () => dance('rewind') }, { type: 'separator' }, { label: '標準の待機に戻す', enabled: !!S.motion, click: () => setMotion('') }] },
     { type: 'separator' },
     { label: '影', submenu: radio('shadow', [['足元と背後', 'both'], ['足元だけ', 'floor'], ['背後だけ', 'back'], ['なし', 'none']]) },
     { label: '大きさ', submenu: radio('size', [['小', 320], ['中', 520], ['大', 760], ['特大', 1050]]) },
@@ -462,9 +464,10 @@ ipcMain.on('m:menu', () => { takeFocus(); buildMenu().popup({ window: win, callb
 ipcMain.on('m:asked', () => { asking = false; giveFocus(); });
 ipcMain.on('m:pick', (_e, k) => pick(k));
 ipcMain.on('m:drop', (_e, f) => (/\.vmd$/i.test(f) ? setMotion(f) : setModel(f)));
+ipcMain.on('m:dance', (e, c) => { if (fromSettings(e)) dance(c); });
 ipcMain.on('m:reset', (_e, k) => (k === 'model' ? setModel('') : setMotion('')));
 ipcMain.on('m:openConfig', () => shell.openPath(app.getPath('userData')));
-ipcMain.on('m:loaded', (_e, info) => { modelInfo = { ...info, missing: pendingMissing }; broadcast(); });
+ipcMain.on('m:loaded', (_e, info) => { danceOn = true; modelInfo = { ...info, missing: pendingMissing }; broadcast(); });
 ipcMain.on('m:error', (_e, msg) => {
   loadError = msg; console.error('[load]', msg);
   if (S.motion && msg.startsWith('モーション')) S.motion = '';

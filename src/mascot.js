@@ -39,7 +39,7 @@ const innerClip = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6), innerFront =
 scene.add(ambient, key, sun, sun.target, floor, ledge);
 
 let avatar = null; // VRMのときだけ入る
-let mesh, H = 20, bones = {}, rest, saved, ik, grant, physics, mixer, clipMorphs = new Set();
+let mesh, H = 20, bones = {}, rest, saved, ik, grant, physics, mixer, dance, danceOn = true, danceBack = false, calm = false, clipMorphs = new Set();
 // 画面上の配置。anchorは足元の中央（画面全体の座標）、curは表示中の身長
 let viewW = 1, viewH = 1, cur = 0, backed = 0, backedAt = 0, footPx = 0, seatPx = 0, seatY = 0, seatBase = 0, anchor = { x: 0, y: 0 }, area;
 const box = { x: 0, y: 0 };
@@ -225,8 +225,8 @@ async function loadModel() {
     try {
       const clip = await new Promise((ok, ng) => loader.loadAnimation('mfile:' + S.motion.replace(/\\/g, '/'), mesh, ok, undefined, ng));
       if (!clip.tracks.length) throw new Error('このモデルに合う動きが入っていません');
-      clip.tracks.forEach((t) => { const m = t.name.match(/morphTargetInfluences\[(.+)\]/); if (m) clipMorphs.add(m[1]); });
-      mixer = new THREE.AnimationMixer(mesh); mixer.clipAction(clip).play();
+      fixFace(clip);
+      mixer = new THREE.AnimationMixer(mesh); dance = mixer.clipAction(clip); dance.play();
     } catch (e) { api.send('error', 'モーションを読み込めませんでした: ' + (e?.message || e)); }
   }
   if (MMD.rigidBodies.length) {
@@ -238,7 +238,7 @@ async function loadModel() {
   setupCamera(); cur = target = S.size; area = S.area; anchor = { ...S.anchor };
   layout(performance.now(), true); applyState(); if (!S.peek) clampAnchor(); place();
   await prepare();
-  api.send('loaded', { name: S.modelFile.split(/[\\/]/).pop(), morphs: Object.keys(mesh.morphTargetDictionary || {}), bones: mesh.skeleton.bones.map((b) => b.name), used });
+  api.send('loaded', { name: S.modelFile.split(/[\\/]/).pop(), morphs: Object.keys(mesh.morphTargetDictionary || {}), bones: mesh.skeleton.bones.map((b) => b.name), used, motion: !!mixer });
 }
 
 // ---- 動き ----
@@ -247,7 +247,7 @@ const turn = (b, x, y, z) => { if (b) b.quaternion.multiply(q.setFromEuler(e.set
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const clamp = THREE.MathUtils.clamp;
 const st = { t: 0, yaw: 0, pitch: 0, eyeYaw: 0, eyePitch: 0, blinkAt: 2, blink: 0, smile: 0, smileT: 0, tilt: 0, lean: 0, leanV: 0, pet: 0,
-  air: 0, sit: 0, pivot: 0.8, vx: 0, vy: 0, energy: 0, fallV: 0, squash: 0, armPhase: 0, legPhase: 0, peek: 0, peekSide: 0, lie: 0, lips: [0, 0, 0, 0, 0], wow: 0, sad: 0, idle: 0, lieSide: 1, lieT: 0, cheer: 0, cheerTo: 0, near: false };
+  air: 0, sit: 0, pivot: 0.8, vx: 0, vy: 0, energy: 0, fallV: 0, squash: 0, armPhase: 0, legPhase: 0, peek: 0, peekSide: 0, lie: 0, lips: [0, 0, 0, 0, 0], wow: 0, sad: 0, idle: 0, lieSide: 1, lieT: 0, cheer: 0, cheerTo: 0, near: false, watch: 1 };
 let cursor = { x: 0, y: 0 }, headPx = { x: 0, y: 0, r: 50 }, dragging = false, grab = null, seat = null, seatRel = 0, target = 0, zoomAt = null, zoomT = 0, lastAnchor = null;
 
 // 手足を1本ずつ、おもりの付いた振り子として揺らす。固さを変えて、左右や先端が少しずつ遅れるようにする
@@ -282,7 +282,8 @@ function poseArm(name, arm, elbow, side, sw, fore, phase) {
 }
 function pose(dt) {
   const free = Math.max(st.air, st.sit, st.lie); // 0=立っている、1=足が地面から離れている
-  if (mixer && free < 0.5) { restore(saved); mixer.update(dt); store(saved); }
+  setDriving(!!mixer && free < 0.5);
+  if (driving) { restore(saved); if (danceBack) { danceBack = false; calm = true; dance.reset().play(); mixer.update(0); } else mixer.update(danceOn ? dt : 0); store(saved); }
   else {
     restore(rest);
     const br = Math.sin(st.t * 1.4);
@@ -298,10 +299,12 @@ function pose(dt) {
     turn(bones.neck, 0, -st.sit * 0.1, st.peekSide * st.peek * 0.11); // 顔はこちらへ向け直す
     turn(bones.head, 0, -st.sit * 0.12, Math.sin(st.t * 0.41) * 0.03 + st.tilt * (1 - st.peek) + st.peekSide * st.peek * 0.13);
   }
+  // 踊っている間は、振り付けの顔の向きを優先してカーソルを見ない
+  st.watch = damp(st.watch, mixer && free < 0.5 ? 0 : 1, 8, dt);
   if (S.look) {
-    const k = 1 - st.lie; // 寝ている間の顔の向きはlieHeadで決める
+    const k = (1 - st.lie) * st.watch; // 寝ている間の顔の向きはlieHeadで決める
     turn(bones.neck, st.pitch * 0.4 * k, st.yaw * 0.4 * k, 0); turn(bones.head, st.pitch * 0.6 * k, st.yaw * 0.6 * k, 0);
-    for (const b of bones.eyes || []) turn(b, st.eyePitch, st.eyeYaw, 0);
+    for (const b of bones.eyes || []) turn(b, st.eyePitch * st.watch, st.eyeYaw * st.watch, 0);
   }
   if (avatar) { const on = S.look && S.mapping.eyes !== '-' ? 1 : 0; avatar.setLook(on * st.eyeYaw / 0.16 * 45, on * st.eyePitch / 0.1 * 30); }
 }
@@ -601,7 +604,30 @@ function move(dt, now) {
   st.energy = damp(st.energy, clamp((Math.hypot(st.vx, st.vy) - 0.3) * 0.35, 0, 1), Math.hypot(st.vx, st.vy) > 1 ? 6 : 2, dt);
   st.squash = damp(st.squash, 0, 8, dt);
 }
-const setMorph = (n, val) => { if (n && !clipMorphs.has(n) && !clipMorphs.has(String(mesh.morphTargetDictionary[n]))) mesh.morphTargetInfluences[mesh.morphTargetDictionary[n]] = val; };
+// ---- 踊りの表情 ----
+let eyesByClip = false, driving = false, faceKept = null;
+const byClip = (i) => driving && clipMorphs.has(String(i));
+function fixFace(clip) {
+  const names = Object.keys(mesh.morphTargetDictionary || {}), face = [];
+  for (const t of clip.tracks) {
+    const m = t.name.match(/morphTargetInfluences\[(\d+)\]/); if (!m) continue;
+    // 指定が途中から始まる表情は、MMDと同じく0から始める（そのままだと、最初からずっとその表情になる）
+    if (t.times[0] > 0) { t.times = Float32Array.from([0, ...t.times]); t.values = Float32Array.from([0, ...t.values]); }
+    face.push({ t, i: m[1], eye: /^(まばたき|瞬き|笑い|にっこり|なごみ|はぅ|はう|blink)/i.test(names[m[1]] || '') });
+  }
+  // ほとんどの間、目を閉じる指定になっているなら、目の指定は使わずに普通のまばたきをさせる
+  const eyes = face.filter((f) => f.eye), end = Math.max(clip.duration, 0.1), N = 400, lines = eyes.map((f) => f.t.createInterpolant(new Float32Array(1))); let shut = 0;
+  for (let n = 0; n < N; n++) { let s = 0; for (const l of lines) s += l.evaluate((n / N) * end)[0]; if (s > 0.5) shut++; }
+  if (shut / N > 0.7) { clip.tracks = clip.tracks.filter((t) => !eyes.some((f) => f.t === t)); face.splice(0, face.length, ...face.filter((f) => !f.eye)); }
+  for (const f of face) clipMorphs.add(f.i); eyesByClip = face.some((f) => f.eye);
+}
+// 座ったりつかまれたりして踊りが中断したら、踊りの表情を預かって普段の顔に戻し、再開したら返す
+function setDriving(on) {
+  if (on === driving) return; const a = mesh.morphTargetInfluences; if (!a) return;
+  if (on) { if (faceKept) for (const i of clipMorphs) a[i] = faceKept[i]; } else { faceKept = [...a]; for (const i of clipMorphs) a[i] = 0; }
+  driving = on;
+}
+const setMorph = (n, val) => { if (n && !byClip(mesh.morphTargetDictionary[n])) mesh.morphTargetInfluences[mesh.morphTargetDictionary[n]] = val; };
 function step(dt, now) {
   st.t += dt; frameDt = dt;
   move(dt, now);
@@ -640,10 +666,12 @@ function step(dt, now) {
   mesh.updateMatrixWorld(true);
   if (avatar) plantFeet(); else ik.update();
   poseLegs(); placeHands(); grant?.update();
-  if (physics && S.physics) { mesh.updateMatrixWorld(true); ghostArms(); physics.update(Math.min(dt, 0.09)); }
+  if (physics && S.physics) { mesh.updateMatrixWorld(true); ghostArms(); if (calm) physics.reset(); physics.update(Math.min(dt, 0.09)); }
+  calm = false;
   placeLedge();
   if (mesh.morphTargetInfluences) {
-    setMorph(used.blink, st.blink * (1 - st.smile)); setMorph(used.smile, st.smile * (avatar && talk.talking ? 0.4 : 1)); setMorph(used.mouth, st.smile * (talk.talking ? 0.3 : 1));
+    const own = driving && eyesByClip ? 0 : 1; // 踊りが目を動かしている間は、自分のまばたきや笑顔を重ねない
+    setMorph(used.blink, own * st.blink * (1 - st.smile)); setMorph(used.smile, own * st.smile * (avatar && talk.talking ? 0.4 : 1)); setMorph(used.mouth, st.smile * (talk.talking ? 0.3 : 1));
     for (let i = 0; i < 5; i++) { st.lips[i] = damp(st.lips[i], talk.mouth === i ? 0.75 : 0, 22, dt); setMorph(used['m' + i], st.lips[i]); }
     st.wow = damp(st.wow, talk.mood === '驚' ? 0.8 : 0, 8, dt); st.sad = damp(st.sad, talk.mood === '悲' ? 0.8 : 0, 8, dt); setMorph(used.wow, st.wow); setMorph(used.sad, st.sad);
   }
@@ -731,11 +759,12 @@ const talk = createTalk(api, () => ({ x: box.x + headPx.x, y: box.y + headPx.y, 
 api.on('talk', (m) => { if (mode !== 'leave') talk.receive(m); });
 api.on('ask', () => talk.open());
 canvas.addEventListener('dblclick', () => { if (!slide && mode !== 'leave') api.send('ask'); });
+api.on('motion', (c) => { if (c === 'rewind') danceBack = true; else danceOn = c === 'play'; });
 api.on('pause', (p) => { paused = p; });
 // グラフィックがリセットされたら、戻るのを待ってから読み込み直す
 let lostT = 0; canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); lostT = setTimeout(() => api.send('lost'), 5000); });
 canvas.addEventListener('webglcontextrestored', () => { clearTimeout(lostT); api.send('lost'); });
-api.on('state', (n) => { S = n; if (mesh) { if (!sizeTimer) target = S.size; fitSeat(); layout(performance.now()); mapParts(); mesh.morphTargetInfluences?.fill(0); applyState(); } });
+api.on('state', (n) => { S = n; if (mesh) { if (!sizeTimer) target = S.size; fitSeat(); layout(performance.now()); mapParts(); for (const [n, i] of Object.entries(mesh.morphTargetDictionary || {})) if (!byClip(i)) mesh.morphTargetInfluences[i] = 0; applyState(); } });
 
 // ---- メインループ ----
 const draw = () => (S.outline && !avatar ? /* VRMの縁取りはモデル自身が持っている */ outline.render(scene, camera) : renderer.render(scene, camera));
@@ -756,7 +785,7 @@ const ammoReady = window.Ammo().then((lib) => { window.Ammo = lib; });
   window.__debug = {
     // テスト用：持ったまま動かした状態を、実時間を待たずに計算する
     drive(path, n, dt, each) { const save = { dragging, grab, cursor }; dragging = true; grab = { x: 0, y: 0 }; for (let i = 0; i < n; i++) { cursor = path(i * dt); step(dt, i * dt * 1000); each(i); } ({ dragging, grab, cursor } = save); },
-    st, mesh, avatar, get headPx() { return headPx; }, get hit() { return hit; }, get used() { return used; }, bones, physics, renderer, swing, joints, get anchor() { return anchor; }, get mode() { return mode; }, hands, bones2: bones, get cur() { return cur; }, camera, outline, scene, skirt, lapLift, LAP, GRIP, LIE, chinAt, H,
+    st, mesh, avatar, get dance() { return dance && { t: dance.time, on: danceOn, len: dance.getClip().duration }; }, get headPx() { return headPx; }, get hit() { return hit; }, get used() { return used; }, bones, physics, renderer, swing, joints, get anchor() { return anchor; }, get mode() { return mode; }, hands, bones2: bones, get cur() { return cur; }, camera, outline, scene, skirt, lapLift, LAP, GRIP, LIE, chinAt, H,
     // テスト用：座る場所を与え、描画を止めたまま時間を進める
     sitOn(s) { seat = s; seatRel = anchor.x - s.x; slide = null; setMode('sit'); st.idle = 1e4; }, isLying: () => isLying(), talk, setPreview, get preview() { return preview; }, get seatPxNow() { return seatPx; }, play(n, dt) { for (let i = 0; i < n; i++) step(dt, st.t * 1000); }, drawNow: () => draw(), set cursor(c) { cursor = c; }, get arms() { return [armBodies?.length, armsGhost]; }, get box() { return { ...box, viewW, viewH, footPx, seatPx }; } };
   enter(); place(); clipBelow();

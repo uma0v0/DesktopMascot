@@ -1,7 +1,7 @@
 {
   "name": "desktop-mascot",
   "productName": "DesktopMascot",
-  "version": "0.10.2",
+  "version": "0.10.4",
   "description": "PMXモデルをデスクトップに常駐させるアプリ",
   "main": "app/main.js",
   "scripts": {
